@@ -16,8 +16,8 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-frontend.ts';
 
@@ -36,3 +36,47 @@ writeFileSync(
   join(out, 'dossier.json'),
   buildDossier(out, { text_max_bytes: 163840, screenshots: { max: 4, max_bytes: 262144 }, app_max_files: 993, app_max_bytes: 16777216 }),
 );
+
+// Hand-in report (added for this entry): after the dossier is written, walk what was actually handed in and
+// print one line per part of the output — files and bytes for app/, for screenshots/ and for dossier.json
+// itself — so a run's log shows the entry's shape at a glance and a truncated copy is visible immediately
+// instead of surfacing as a scorer refusal later. The report only reads the output tree; it writes nothing.
+function summarizeTree(root) {
+  let files = 0;
+  let bytes = 0;
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const st = statSync(path);
+      if (st.isDirectory()) stack.push(path);
+      else {
+        files += 1;
+        bytes += st.size;
+      }
+    }
+  }
+  return { files, bytes };
+}
+
+// The report also verifies the hand-in: each output part is compared with the source tree it was copied
+// from (same file count, same total bytes). A mismatch means the copy was truncated or the source moved
+// while the program ran; the run then fails loudly here, where it can still be fixed, instead of handing
+// in a short entry. dossier.json has no source counterpart, so it is only reported, not verified.
+let verified = true;
+for (const part of ['app', 'screenshots']) {
+  const copied = summarizeTree(join(out, part));
+  const source = summarizeTree(join(here, part));
+  console.log(`hand-in: ${part}/ ${copied.files} files, ${copied.bytes} bytes`);
+  if (copied.files !== source.files || copied.bytes !== source.bytes) {
+    console.error(
+      `hand-in MISMATCH: ${part}/ copied ${copied.files} files/${copied.bytes} bytes but the source holds ${source.files} files/${source.bytes} bytes`,
+    );
+    verified = false;
+  }
+}
+const dossierBytes = statSync(join(out, 'dossier.json')).size;
+console.log(`hand-in: dossier.json 1 file, ${dossierBytes} bytes (at ${relative(process.cwd(), join(out, 'dossier.json'))})`);
+if (!verified) process.exit(1);
+console.log('hand-in verified: every copied part matches its source');
